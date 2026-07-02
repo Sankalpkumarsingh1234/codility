@@ -1,0 +1,128 @@
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String        @id @default(uuid())
+  email        String        @unique
+  passwordHash String
+  name         String
+  role         String        @default("USER") // USER, ADMIN
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  projects     ProjectUser[]
+}
+
+model Organization {
+  id        String    @id @default(uuid())
+  name      String
+  projects  Project[]
+  createdAt DateTime  @default(now())
+}
+
+model Project {
+  id             String       @id @default(uuid())
+  name           String
+  description    String?
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  queues         Queue[]
+  jobs           Job[]
+  users          ProjectUser[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+}
+
+model ProjectUser {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role      String   @default("MEMBER") // ADMIN, MEMBER
+  createdAt DateTime @default(now())
+}
+
+model Queue {
+  id               String   @id @default(uuid())
+  name             String
+  projectId        String
+  project          Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  priority         Int      @default(1) // Higher means higher precedence
+  concurrencyLimit Int      @default(5)
+  retryMaxAttempts Int      @default(3)
+  retryStrategy    String   @default("EXPONENTIAL") // FIXED, LINEAR, EXPONENTIAL
+  retryDelayMs     Int      @default(1000)
+  isPaused         Boolean  @default(false)
+  jobs             Job[]
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model Job {
+  id            String         @id @default(uuid())
+  projectId     String
+  project       Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  queueId       String
+  queue         Queue          @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  status        String         @default("QUEUED") // QUEUED, SCHEDULED, CLAIMED, RUNNING, COMPLETED, FAILED
+  payload       String         // JSON payload
+  priority      Int            @default(1)
+  retryCount    Int            @default(0)
+  maxRetries    Int            @default(3)
+  retryStrategy String         @default("EXPONENTIAL")
+  retryDelayMs  Int            @default(1000)
+  cronSchema    String?        // For recurring cron jobs
+  nextRunAt     DateTime       @default(now())
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  executions    JobExecution[]
+  dlqEntries    DeadLetter[]
+  logs          JobLog[]
+}
+
+model JobExecution {
+  id         String    @id @default(uuid())
+  jobId      String
+  job        Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  workerId   String
+  worker     Worker    @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  status     String    // SUCCESS, FAILED
+  error      String?
+  durationMs Int?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+}
+
+model Worker {
+  id             String         @id @default(uuid())
+  name           String
+  status         String         @default("ACTIVE") // ACTIVE, INACTIVE, SHUTTING_DOWN
+  lastHeartbeat  DateTime       @default(now())
+  executions     JobExecution[]
+  createdAt      DateTime       @default(now())
+}
+
+model JobLog {
+  id        String   @id @default(uuid())
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  level     String   @default("INFO") // INFO, WARN, ERROR
+  message   String
+  timestamp DateTime @default(now())
+}
+
+model DeadLetter {
+  id         String   @id @default(uuid())
+  jobId      String   @unique
+  job        Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  failedAt   DateTime @default(now())
+  finalError String?
+}
